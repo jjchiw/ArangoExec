@@ -17,12 +17,11 @@ class Options:
 
     @staticmethod
     def list():
-        names = []
         connections = sublime.load_settings("ArangoExec.sublime-settings").get('connections')
-        for connection in connections:
-            names.append(connection)
-        names.sort()
-        return names
+        if not connections:
+            sublime.status_message("ArangoExec: add a connection in Preferences > Package Settings > ArangoExec")
+            return []
+        return sorted(connections)
 
 class Command():
 
@@ -59,16 +58,23 @@ class Command():
             selectedIndexOptions = 0
 
         names = Options.list()
+        if not names:
+            return None
+        if selectedIndexOptions >= len(names):
+            sublime.status_message("ArangoExec: connections changed, please select a connection again")
+            return None
         options = Options(names[selectedIndexOptions])
         # read on the UI thread, the request threads make no Sublime API calls
         options.timeout = sublime.load_settings("ArangoExec.sublime-settings").get('timeout', 500)
         return options
 
     def _executeAsync(self, window, requestObjects, urlPart):
-        # on the UI thread: clear the panel and show the loading message
-        self._clearConsole(window)
         # pick the connection now, the user may switch it while the request waits
         options = self._currentOptions()
+        if options is None:
+            return
+        # on the UI thread: clear the panel and show the loading message
+        self._clearConsole(window)
         self.requestCounter += 1
         requestNumber = self.requestCounter
         self.latestRequests[window.id()] = requestNumber
@@ -97,6 +103,8 @@ class Command():
         self.collectionsGeneration += 1
         generation = self.collectionsGeneration
         options = self._currentOptions()
+        if options is None:
+            return
 
         def publish(names):
             global collections
@@ -296,6 +304,8 @@ def arangoChangeConnection(index):
     if index == -1:
         return
     names = Options.list()
+    if not names or index >= len(names):
+        return
     selectedIndexOptions = index
     sublime.status_message(' ArangoExec: switched to %s' % names[index])
     command.fillDatabaseCollections()
@@ -313,13 +323,14 @@ def selectedQueries(view):
 
 class arangoListConnection(sublime_plugin.TextCommand):
     def run(self, edit):
-        sublime.active_window().show_quick_panel(Options.list(), arangoChangeConnection)
+        names = Options.list()
+        if names:
+            sublime.active_window().show_quick_panel(names, arangoChangeConnection)
 
 class ArangoExplainCommand(sublime_plugin.TextCommand):
 
     def run(self, edit):
         global command
-        Options.list()
         # keep the window the command was run from, the user may switch windows meanwhile
         window = self.view.window() or sublime.active_window()
         command.explain(window, selectedQueries(self.view))
@@ -328,7 +339,6 @@ class ArangoExecCommand(sublime_plugin.TextCommand):
 
     def run(self, edit):
         global command
-        Options.list()
         # keep the window the command was run from, the user may switch windows meanwhile
         window = self.view.window() or sublime.active_window()
         command.execute(window, selectedQueries(self.view))
